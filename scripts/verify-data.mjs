@@ -71,9 +71,4 @@ questions.forEach((question, index) => {
   assert.equal(stored[index], recalculated[index], `Q${index + 1} failed independent recalculation`);
 });
 
-const missed = new Set([10, 12, 18, 19, 24, 25, 26, 27, 29, 30, 31]);
-const points = { A: 2, B: 4, C: 5 };
-const importedScore = questions.reduce((score, q, index) => score + (missed.has(index + 1) ? 0 : points[q.sec]), 0);
-assert.equal(importedScore, 55, "Allison's imported score no longer reconciles");
-
-console.log("Verified 31 questions, section totals, answer options, workings, checks, and Allison's 55-point import.");
+console.log("Verified 31 questions, section totals, answer options, workings, and checks.");

@@ -20,7 +20,6 @@ The app intentionally has no accounts, avatars, streaks, combos, leaderboards, r
 - Automatic scoring and section breakdowns
 - Device-local attempt history
 - Three-paper trend, question-style accuracy, and pacing analytics
-- Allison's imported old-version result (55/100, 35:16)
 - Step-by-step working and a separate validation check for every answer
 - Installable PWA and offline support after the first successful load
 

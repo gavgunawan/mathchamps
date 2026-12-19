@@ -1,14 +1,14 @@
-const CACHE = "smc-practice-v1";
+const CACHE = "smc-practice-v2";
 const CORE = ["./", "./index.html", "./manifest.webmanifest", "./icons/icon-192.png", "./icons/icon-512.png"];
 
 self.addEventListener("install", (event) => {
-  event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(CORE)));
+  event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(CORE.map((path) => new Request(path, { cache: "reload" })))));
   self.skipWaiting();
 });
 
 self.addEventListener("activate", (event) => {
   event.waitUntil(
-    caches.keys().then((keys) => Promise.all(keys.filter((key) => key !== CACHE).map((key) => caches.delete(key)))),
+    caches.keys().then((keys) => Promise.all(keys.filter((key) => key.startsWith("smc-practice-") && key !== CACHE).map((key) => caches.delete(key)))),
   );
   self.clients.claim();
 });
@@ -23,9 +23,10 @@ self.addEventListener("fetch", (event) => {
         return response;
       })
       .catch(async () => {
-        const cached = await caches.match(event.request);
+        const cache = await caches.open(CACHE);
+        const cached = await cache.match(event.request);
         if (cached) return cached;
-        if (event.request.mode === "navigate") return caches.match("./index.html");
+        if (event.request.mode === "navigate") return cache.match("./index.html");
         throw new Error("Offline asset unavailable");
       }),
   );

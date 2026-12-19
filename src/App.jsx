@@ -645,67 +645,57 @@ const TYPES = [
 ];
 const typeOf = (i) => TYPES[i] || "Other";
 
-// Allison completed this paper in the earlier app, before attempt logging existed.
-// Per-question timing was not recorded, so it is deliberately left null rather
-// than estimated. The known overall time (35:16) remains available to analytics.
-const ALLISON_IMPORTED_ID = "allison-old-version-2026-09-06";
-const ALLISON_MISSED = {
-  9: { kind: "incorrect", given: "9" },
-  11: { kind: "incorrect", given: "16" },
-  17: { kind: "incorrect", given: "920" },
-  18: { kind: "incorrect", given: "3400" },
-  23: { kind: "incorrect", given: "13" },
-  24: { kind: "incorrect", given: "25" },
-  25: { kind: "incorrect", given: "62" },
-  26: { kind: "incorrect", given: "196" },
-  28: { kind: "incorrect", given: "25" },
-  29: { kind: "incorrect", given: "128" },
-  30: { kind: "timeout", given: "" },
-};
-const ALLISON_IMPORTED_ATTEMPT = {
-  id: ALLISON_IMPORTED_ID,
-  date: "2026-09-06",
-  when: "Allison · 6 Sep 2026",
-  learner: "Allison",
-  source: "old version",
-  imported: true,
-  score: 55,
-  correct: 20,
-  incorrect: 10,
-  timeout: 1,
-  elapsed: 35 * 60 + 16,
-  bySec: {
-    A: { got: 26, max: 30, right: 13, n: 15 },
-    B: { got: 24, max: 40, right: 6, n: 10 },
-    C: { got: 5, max: 30, right: 1, n: 6 },
-  },
-  q: QUESTIONS.map((qq, i) => {
-    const missed = ALLISON_MISSED[i];
-    return {
-      i, sec: qq.sec, type: typeOf(i),
-      kind: missed ? missed.kind : "correct",
-      given: missed ? missed.given : "",
-      secs: null,
-    };
-  }),
-};
-
-function includeImportedAttempts(log) {
-  return log.some((r) => r.id === ALLISON_IMPORTED_ID) ? log : [ALLISON_IMPORTED_ATTEMPT, ...log];
-}
-
 // ---------- attempt log persistence ----------
-// Prefers the artifact storage API (window.storage); falls back to localStorage, then memory.
 const LOG_KEY = "smc-grade3-log";
-async function loadLog() {
-  try { if (window.storage) { const r = await window.storage.get(LOG_KEY); if (r && r.value) return includeImportedAttempts(JSON.parse(r.value)); } } catch (e) {}
-  try { const v = localStorage.getItem(LOG_KEY); if (v) return includeImportedAttempts(JSON.parse(v)); } catch (e) {}
-  return [ALLISON_IMPORTED_ATTEMPT];
+const RETIRED_ATTEMPT = "ff427c4518f0fb0a4c2869661ba8f31a62d7513a246e2f9487215b188fc08f8a";
+
+async function cleanLog(log) {
+  if (!Array.isArray(log)) return [];
+  const keep = await Promise.all(log.map(async (attempt) => {
+    const id = attempt?.id;
+    // Normal device-created attempt IDs are timestamps, not legacy import IDs.
+    if (typeof id !== "string" || !id.includes("-old-version-")) return true;
+    if (!globalThis.crypto?.subtle) {
+      return !(attempt.imported === true && attempt.source === "old version" &&
+        id.endsWith("-old-version-2026-09-06"));
+    }
+    const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(id));
+    const hex = Array.from(new Uint8Array(hash), (b) => b.toString(16).padStart(2, "0")).join("");
+    return hex !== RETIRED_ATTEMPT;
+  }));
+  return log.filter((_, index) => keep[index]);
 }
+
+async function readAndClean(raw, write) {
+  if (!raw) return null;
+  const before = JSON.parse(raw);
+  if (!Array.isArray(before)) return null;
+  const after = await cleanLog(before);
+  if (after.length !== before.length) {
+    try { await write(JSON.stringify(after)); } catch {}
+  }
+  return after;
+}
+
+async function loadLog() {
+  let artifactLog = null;
+  let browserLog = null;
+  try {
+    if (window.storage) {
+      const value = await window.storage.get(LOG_KEY);
+      artifactLog = await readAndClean(value?.value, (s) => window.storage.set(LOG_KEY, s));
+    }
+  } catch {}
+  try {
+    browserLog = await readAndClean(localStorage.getItem(LOG_KEY), (s) => localStorage.setItem(LOG_KEY, s));
+  } catch {}
+  return artifactLog ?? browserLog ?? [];
+}
+
 async function saveLog(log) {
-  const s = JSON.stringify(log);
-  try { if (window.storage) { await window.storage.set(LOG_KEY, s); return; } } catch (e) {}
-  try { localStorage.setItem(LOG_KEY, s); } catch (e) {}
+  const s = JSON.stringify(await cleanLog(log));
+  try { if (window.storage) { await window.storage.set(LOG_KEY, s); return; } } catch {}
+  try { localStorage.setItem(LOG_KEY, s); } catch {}
 }
 
 // ---------- analytics over the last N attempts ----------
@@ -781,7 +771,6 @@ function LogPanel({ log }) {
 function AnalyticsPanel({ log }) {
   const a = computeAnalytics(log, 3);
   if (!a) return <div style={st.subtle}>Analytics appear after the first finished paper (best after 3).</div>;
-  const importedResult = log.find((r) => r.id === ALLISON_IMPORTED_ID);
   const pct = (x) => `${Math.round(x)}%`;
   const paceCol = (p) => (p == null ? "#6B7B8C" : p > 0.85 ? "#D23B2E" : p > 0.6 ? "#B0731D" : "#1E8A4C");
   const bar = (v, max, col) => (
@@ -795,7 +784,6 @@ function AnalyticsPanel({ log }) {
         <div style={st.secRow}><b>Average of last {a.n} paper{a.n > 1 ? "s" : ""}</b><span style={{ fontWeight: 900, color: "#1E4FA3" }}>{a.total.toFixed(1)} / {MAX_SCORE}</span></div>
         <div style={st.secRow}><span>Trend (oldest → newest)</span><span>{a.trend.map((t, i) => <span key={i}>{i > 0 ? (t > a.trend[i - 1] ? " ↗ " : t < a.trend[i - 1] ? " ↘ " : " → ") : ""}{t}</span>)}</span></div>
         <div style={st.secRow}><span>Average time used</span><span>{fmtDuration(a.elapsed)} of 90:00</span></div>
-        {a.imported > 0 && <div style={st.analyticsNote}>Includes Allison's old-version result. Only the known total time is used; missing per-question times are not estimated.</div>}
       </div>
       <div style={{ ...st.secTable }}>
         <div style={{ fontSize: 11, color: "#6B7B8C", marginBottom: 2 }}>BY SECTION · avg points · accuracy · pace</div>
@@ -821,18 +809,6 @@ function AnalyticsPanel({ log }) {
         <div style={{ ...st.secTable, background: "#FFF8E8", borderColor: "#B0731D" }}>
           {a.weakest.length > 0 && <div style={{ fontSize: 13 }}><b>Practice next:</b> {a.weakest.map((t) => `${t.type} (${pct(t.acc)})`).join(" · ")}</div>}
           {a.slowest.length > 0 && <div style={{ fontSize: 13, marginTop: 4 }}><b>Slowest (uses most of the clock):</b> {a.slowest.map((t) => `${t.type} (${Math.round(t.pace * 100)}% of time)`).join(" · ")}</div>}
-        </div>
-      )}
-      {importedResult && (
-        <div style={{ ...st.secTable, background: "#F8F4FF", borderColor: "#7952B3" }}>
-          <div style={{ ...st.secRow, alignItems: "baseline" }}>
-            <b>Allison · old version</b>
-            <span style={{ fontWeight: 900, color: "#5A3A91" }}>55 / 100 · {fmtDuration(importedResult.elapsed)}</span>
-          </div>
-          <div style={{ fontSize: 12, lineHeight: 1.55 }}>
-            A 13/15 (26/30) · B 6/10 (24/40) · C 1/6 (5/30)<br />
-            Incorrect: Q10, Q12, Q18, Q19, Q24, Q25, Q26, Q27, Q29, Q30 · Timeout: Q31
-          </div>
         </div>
       )}
     </div>
@@ -897,9 +873,7 @@ export default function SmcGrade3Practice() {
   const wakeRef = useRef(null);
   useEffect(() => {
     loadLog().then((l) => {
-      const loaded = Array.isArray(l) ? l : [ALLISON_IMPORTED_ATTEMPT];
-      setLog(loaded);
-      saveLog(loaded); // persists the one-time imported result without duplicating it
+      setLog(l);
     });
   }, []);
 
